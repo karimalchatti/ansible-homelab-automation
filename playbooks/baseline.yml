@@ -1,0 +1,47 @@
+---
+- name: Configure Headless Homelab Node Baseline
+  hosts: homelab
+  become: true
+  vars:
+    base_packages:
+      - curl
+      - git
+      - ufw
+      - podman
+      - python3
+      - htop
+
+  tasks:
+    - name: Update apt cache and install baseline packages
+      ansible.builtin.apt:
+        name: "{{ base_packages }}"
+        state: present
+        update_cache: true
+
+    - name: Deploy hardened SSH configuration
+      ansible.builtin.copy:
+        dest: /etc/ssh/sshd_config.d/99-hardening.conf
+        mode: "0644"
+        content: |
+          PermitRootLogin no
+          PasswordAuthentication no
+          PubkeyAuthentication yes
+          AuthenticationMethods publickey
+      notify: Reload SSH
+
+    - name: Allow OpenSSH through UFW
+      community.general.ufw:
+        rule: allow
+        name: OpenSSH
+
+    - name: Enable UFW with default-deny incoming policy
+      community.general.ufw:
+        state: enabled
+        policy: deny
+        direction: incoming
+
+  handlers:
+    - name: Reload SSH
+      ansible.builtin.service:
+        name: ssh
+        state: reloaded
