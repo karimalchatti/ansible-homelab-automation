@@ -1,0 +1,49 @@
+---
+- name: Phase 1 - Apply Baseline OS Hardening & Packages
+  ansible.builtin.import_playbook: baseline.yml
+
+- name: Phase 2 - Install k3s, Helm & Restore Capstone Workloads from GitHub
+  hosts: homelab
+  become: true
+  vars:
+    capstone_repo: "https://github.com/karimalchatti/k3s-helm-gitops-capstone.git"
+    capstone_dir: "/opt/k3s-helm-gitops-capstone"
+
+  tasks:
+    - name: Allow Kubernetes NodePort 30080 through UFW
+      community.general.ufw:
+        rule: allow
+        port: "30080"
+        proto: tcp
+
+    - name: Install lightweight Kubernetes (k3s)
+      ansible.builtin.shell: curl -sfL https://get.k3s.io | sh -
+      args:
+        creates: /usr/local/bin/k3s
+
+    - name: Install Helm v3 package manager
+      ansible.builtin.shell: curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash
+      args:
+        creates: /usr/local/bin/helm
+
+    - name: Wait for k3s node to become Ready
+      ansible.builtin.command: k3s kubectl get nodes
+      register: nodes_ready
+      until: "'Ready' in nodes_ready.stdout"
+      retries: 15
+      delay: 5
+      changed_when: false
+
+    - name: Clone k3s-helm-gitops-capstone repository from GitHub
+      ansible.builtin.git:
+        repo: "{{ capstone_repo }}"
+        dest: "{{ capstone_dir }}"
+        version: main
+        force: true
+
+    - name: Deploy capstone workload via Helm v3 (idempotent upgrade --install)
+      ansible.builtin.command: >
+        helm upgrade --install capstone-web {{ capstone_dir }}/helm/cato-chart
+        --kubeconfig /etc/rancher/k3s/k3s.yaml
+        --namespace default
+        --wait --timeout 90s
